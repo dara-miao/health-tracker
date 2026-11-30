@@ -41,6 +41,7 @@ export interface DayStats {
   addedSugar?: number | null;
   fiber?: number | null; // null if no item that day has an estimate
   sodium?: number | null; // mg, null if no item that day has an estimate
+  satFat?: number | null; // g of saturated fat, null if no item that day has an estimate
   iron?: number | null; // mg, null if no item that day has an estimate
   water?: number; // fl oz drunk, from the water log
   foodCount: number;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goalLine, ironWaterLine, sodiumLine, statusLines, sugarLine, wakeLine } from "../src/game";
+import { eveningNudge, goalLine, ironWaterLine, satFatLine, sodiumLine, statusLines, sugarLine, wakeLine } from "../src/game";
 import type { Env, Player } from "../src/db";
 
 const env = {
@@ -8,7 +8,7 @@ const env = {
 } as Env;
 const dara: Player = {
   id: 1, name: "Dara", poke_api_key: null, goal_type: "cut", calorie_target: 1700, protein_target: 120,
-  fat_target: 45, carb_target: 170, workout_target: 2, sugar_target: null, fiber_target: null, sodium_target: null, iron_target: null, water_target: null, goal_weight_lb: 120, pending_bed_at: null,
+  fat_target: 45, carb_target: 170, workout_target: 2, sugar_target: null, fiber_target: null, sodium_target: null, sat_fat_target: null, iron_target: null, water_target: null, goal_weight_lb: 120, pending_bed_at: null,
 };
 const stats = (calories: number) => ({ calories, protein: 50, fat: 20, carbs: 100, foodCount: 2, sleepMinutes: null, wakeAt: null });
 
@@ -61,6 +61,21 @@ describe("sodium", () => {
     expect(statusLines(env, dara, s, "2026-09-30").join("\n")).not.toMatch(/sodium/);
     expect(statusLines(env, tracking, s, "2026-09-30").join("\n")).toMatch(/900mg \/ 1,900mg sodium/);
     expect(goalLine(tracking)).toMatch(/sodium at most 1,900mg/);
+  });
+});
+
+describe("saturated fat", () => {
+  const tracking = { ...dara, sat_fat_target: 19 };
+  it("shows grams against the limit with the share of calories", () => {
+    expect(satFatLine(tracking, { ...stats(1500), satFat: 12.5 })).toBe("🧈 12.5g / 19g saturated fat (8% of calories)");
+    expect(satFatLine(tracking, { ...stats(1500), satFat: 24 })).toBe("🧈 24g / 19g saturated fat (14% of calories, over)");
+    expect(satFatLine(tracking, stats(1500))).toBe("🧈 no saturated fat estimates yet today (max 19g)");
+  });
+  it("only shows when tracking", () => {
+    const s = { ...stats(1500), satFat: 10 };
+    expect(statusLines(env, dara, s, "2026-09-30").join("\n")).not.toMatch(/saturated/);
+    expect(statusLines(env, tracking, s, "2026-09-30").join("\n")).toMatch(/10g \/ 19g saturated fat/);
+    expect(goalLine(tracking)).toMatch(/saturated fat at most 19g/);
   });
 });
 

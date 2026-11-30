@@ -7,6 +7,7 @@ export interface LoggedFood {
   day: string;
   description: string;
   sodium_mg: number | null;
+  sat_fat_g: number | null;
   iron_mg: number | null;
   fiber_g: number | null;
   added_sugar_g: number | null;
@@ -37,6 +38,7 @@ const KNOWN: [RegExp, string][] = [
   [/apple/, "apples"],
   [/avocado|guac/, "avocado"],
   [/peanut butter|\bpb\b|almond butter/, "nut butter"],
+  [/butter|\bghee\b/, "butter"],
   [/cheese/, "cheese"],
   [/\bmilk\b/, "milk"],
   [/coffee|latte|espresso|americano/, "coffee drinks"],
@@ -82,8 +84,22 @@ const SODIUM_SWAPS: Record<string, string> = {
   "pasta and noodles": "skipping the seasoning packet",
 };
 
-type Gap = "iron" | "fiber" | "fat" | "sodium" | "sugar";
-const GAP_WORDS: Record<Gap, string> = { iron: "more iron", fiber: "more fiber", fat: "healthy fats", sodium: "less sodium", sugar: "less added sugar" };
+/** Lower-saturated-fat versions of common staples. */
+const SAT_FAT_SWAPS: Record<string, string> = {
+  cheese: "part-skim mozzarella or a smaller amount of a strong cheese like parmesan",
+  butter: "olive or avocado oil",
+  beef: "93% lean ground beef or sirloin",
+  "deli meat and jerky": "sliced chicken or turkey breast",
+  milk: "skim or 1% milk",
+  "coffee drinks": "skim or oat milk in your latte",
+  "cottage cheese": "low-fat cottage cheese",
+  "Greek yogurt": "nonfat Greek yogurt",
+  sweets: "dark chocolate (70%+) or fruit",
+  eggs: "half whole eggs, half egg whites",
+};
+
+type Gap = "iron" | "fiber" | "fat" | "sodium" | "sugar" | "satFat";
+const GAP_WORDS: Record<Gap, string> = { iron: "more iron", fiber: "more fiber", fat: "healthy fats", sodium: "less sodium", sugar: "less added sugar", satFat: "less saturated fat" };
 
 /**
  * Swaps for staples, each tagged with the gaps it helps. The swap that helps their biggest gaps wins,
@@ -95,8 +111,11 @@ const SWAPS: Record<string, { to: string; adds: Gap[] }[]> = {
   "protein shakes": [{ to: "Cream of Wheat made with water, protein powder stirred in", adds: ["iron"] }, { to: "a shake blended with chia seeds and berries", adds: ["fiber"] }],
   "cottage cheese": [{ to: "low-sodium cottage cheese", adds: ["sodium"] }, { to: "edamame", adds: ["iron", "fiber"] }],
   "Greek yogurt": [{ to: "plain Greek yogurt with chia seeds and raspberries", adds: ["fiber", "sugar"] }],
+  butter: [{ to: "olive or avocado oil", adds: ["satFat", "fat"] }],
+  beef: [{ to: "93% lean ground beef or sirloin", adds: ["satFat"] }, { to: "salmon", adds: ["satFat", "fat"] }],
+  milk: [{ to: "skim or 1% milk", adds: ["satFat"] }],
   "egg whites": [{ to: "whole eggs (some of them)", adds: ["fat", "iron"] }, { to: "tofu scramble", adds: ["iron"] }],
-  eggs: [{ to: "tofu scramble", adds: ["iron"] }],
+  eggs: [{ to: "tofu scramble", adds: ["iron", "satFat"] }],
   turkey: [{ to: "lean beef", adds: ["iron"] }],
   rice: [{ to: "quinoa or lentil pasta", adds: ["iron", "fiber"] }],
   "pasta and noodles": [{ to: "lentil or chickpea pasta", adds: ["iron", "fiber"] }],
@@ -105,10 +124,10 @@ const SWAPS: Record<string, { to: string; adds: Gap[] }[]> = {
   granola: [{ to: "Grape-Nuts", adds: ["iron", "sugar"] }],
   "protein bars": [{ to: "edamame or roasted chickpeas", adds: ["iron", "fiber", "sugar"] }],
   "chips and pretzels": [{ to: "pumpkin seeds", adds: ["iron", "fat", "sodium"] }],
-  "deli meat and jerky": [{ to: "chicken or beef you cook yourself", adds: ["sodium"] }],
+  "deli meat and jerky": [{ to: "chicken or beef you cook yourself", adds: ["sodium"] }, { to: "sliced chicken or turkey breast", adds: ["satFat"] }],
   "salty seasoning": [{ to: "salt-free seasoning blends", adds: ["sodium"] }],
   "soy sauce": [{ to: "low-sodium soy sauce", adds: ["sodium"] }],
-  cheese: [{ to: "avocado", adds: ["fat", "fiber", "sodium"] }],
+  cheese: [{ to: "avocado", adds: ["fat", "fiber", "sodium", "satFat"] }],
   sweets: [{ to: "dark chocolate (70%+)", adds: ["iron", "sugar"] }],
   bananas: [{ to: "raspberries or pears", adds: ["fiber"] }],
 };
@@ -128,6 +147,7 @@ export interface Regular {
   count: number; // times logged
   days: number; // distinct days
   sodium: number | null; // average mg per time logged, null if never estimated
+  satFat: number | null; // average g per time logged
   iron: number | null;
 }
 
@@ -144,7 +164,7 @@ export function regulars(foods: LoggedFood[]): Regular[] {
     return k.length ? avg(k) : null;
   };
   return [...by.entries()]
-    .map(([name, fs]) => ({ name, count: fs.length, days: new Set(fs.map((f) => f.day)).size, sodium: mean(fs.map((f) => f.sodium_mg)), iron: mean(fs.map((f) => f.iron_mg)) }))
+    .map(([name, fs]) => ({ name, count: fs.length, days: new Set(fs.map((f) => f.day)).size, sodium: mean(fs.map((f) => f.sodium_mg)), satFat: mean(fs.map((f) => f.sat_fat_g)), iron: mean(fs.map((f) => f.iron_mg)) }))
     .sort((a, b) => b.count - a.count || b.days - a.days);
 }
 
@@ -164,7 +184,7 @@ export function patterns(p: Player, days: DayStats[], foods: LoggedFood[]): Patt
   const top = regs.filter((r) => r.days >= 3).slice(0, 5);
   const topNames = top.map((r) => r.name);
   const fresh = (ideas: string[]) => ideas.filter((i) => !regs.slice(0, 12).some((r) => r.name.toLowerCase().includes(i) || i.includes(r.name.toLowerCase()))).slice(0, 3);
-  const known = (k: "iron" | "fiber" | "sodium" | "addedSugar") => fed.map((s) => s[k]).filter((v): v is number => v != null);
+  const known = (k: "iron" | "fiber" | "sodium" | "satFat" | "addedSugar") => fed.map((s) => s[k]).filter((v): v is number => v != null);
   const span = `${fed.length} days`;
   const out: { weight: number; text: string }[] = [];
 
@@ -195,6 +215,23 @@ export function patterns(p: Player, days: DayStats[], foods: LoggedFood[]): Patt
     const from = sources.length ? ` Most of it is from ${list(sources.map((s) => s.name))}.` : "";
     const fix = swaps.length ? ` Try ${list(swaps)}.` : " Cooking more at home and seasoning with salt-free blends is the fastest fix.";
     out.push({ weight: avg(sodium) / sodiumMax - 1 + 0.15, text: `Sodium has averaged ${Math.round(avg(sodium)).toLocaleString("en-US")} mg a day, over your ${sodiumMax.toLocaleString("en-US")} limit.${from}${fix}` });
+  }
+
+  // Saturated fat: name the biggest sources and a swap for each, like sodium.
+  const satFat = known("satFat");
+  const sfMax = p.sat_fat_target;
+  if (sfMax != null && satFat.length >= 3 && avg(satFat) > sfMax) {
+    const weight = avg(satFat) / sfMax - 1 + 0.15;
+    gaps.set("satFat", weight);
+    const sources = regs
+      .filter((r) => r.satFat != null && r.satFat >= 2)
+      .map((r) => ({ ...r, total: r.satFat! * r.count }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 2);
+    const swaps = sources.map((s) => (SAT_FAT_SWAPS[s.name] ? `${SAT_FAT_SWAPS[s.name]} instead of ${s.name}` : null)).filter(Boolean) as string[];
+    const from = sources.length ? ` Most of it is from ${list(sources.map((s) => s.name))}.` : "";
+    const fix = swaps.length ? ` Try ${list(swaps)}.` : " Cooking with olive oil instead of butter, and leaner cuts of meat, are the biggest levers.";
+    out.push({ weight, text: `Saturated fat has averaged ${r1(avg(satFat))} g a day, over your ${sfMax} g limit.${from}${fix}` });
   }
 
   // Fiber.

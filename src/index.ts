@@ -143,6 +143,15 @@ async function handlePageAction(env: Env, player: Player, action: string, form: 
     if (n >= 500 && n <= 10000) await db.setSodiumTarget(env.DB, player.id, n);
     return "settings";
   }
+  if (field("sat_fat") === "off") {
+    await db.setSatFatTarget(env.DB, player.id, null);
+    return "settings";
+  }
+  if (form.has("sat_fat_target")) {
+    const n = Math.round(Number(field("sat_fat_target")));
+    if (n >= 5 && n <= 100) await db.setSatFatTarget(env.DB, player.id, n);
+    return "settings";
+  }
   if (field("sugar") === "off") await db.setSugarTarget(env.DB, player.id, null);
   else if (form.has("sugar_target")) {
     const n = Math.round(Number(field("sugar_target")));

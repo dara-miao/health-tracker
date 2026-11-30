@@ -3,7 +3,7 @@
 // Any other key is refused.
 import * as db from "./db";
 import type { Env, FoodItem, Player } from "./db";
-import { UserError, dayStats, goToBed, goalLine, gymLine, gymSummary, logNight, ironWaterLine, mealTotals, sodiumLine, statusReport, sugarLine, totalsLine, wakeUp } from "./game";
+import { UserError, dayStats, goToBed, goalLine, gymLine, gymSummary, logNight, ironWaterLine, mealTotals, satFatLine, sodiumLine, statusReport, sugarLine, totalsLine, wakeUp } from "./game";
 import { WORKOUT_KINDS, type WorkoutKind } from "./gym";
 import { addDays, formatOffset, gameDay, parseTime, prettyDay, utcOffsetMinutes } from "./time";
 
@@ -22,6 +22,7 @@ Each day has four goals: calories (cut: stay at or under; bulk: reach at least),
 - Iron: estimate iron_mg for every item too (one decimal is fine: an egg ~0.9, 4 oz beef ~3, 1 cup cooked spinach ~6, 1 cup lentils ~6.6, most fortified cereal 8 to 18 per serving; dairy, whey and plain yogurt are ~0). If they take an iron supplement, don't log it as food. Iron isn't one of the goals. When they ask for an iron target, set_goal with iron_target.
 - Water: when they mention drinking water ("drank a bottle", "had 2 glasses", "finished my 32oz"), call log_water right away with the ounces (a standard bottle is 16.9 oz, a glass 8 oz; ask once if a container's size is unclear, and remember it). Only plain water, sparkling water and unsweetened tea count; log other drinks as food. If one was logged by mistake, remove_water. When they set a daily amount ("aim for 80 oz"), set_goal with water_target.
 - Sodium: estimate sodium_mg for every item too, whether or not they track it. Don't lowball restaurant food, sauces, soups, deli meat, bread, cheese (cottage cheese is high) and anything salted or cured; use the label or the chain's nutrition facts when known. Count salt and salty seasonings added while cooking or at the table (salt, seasoned salt and blends, Tajín, bouillon, soy sauce, hot sauce, seasoning packets) as their own item: 1/4 tsp of salt is about 575mg. Plain spices and salt-free blends (garlic or onion powder, pepper, paprika, cumin, chili flakes) have essentially none. If they track sodium and cooked something themselves without saying how they seasoned it, log a typical amount and ask which seasoning and roughly how much (this counts as the meal's one question if it's the biggest unknown). Sodium isn't one of the goals. When they ask to track it or change the limit ("track my sodium", "keep my sodium under 1900mg"), call set_sodium_goal; to stop, call it with null.
+- Saturated fat: estimate sat_fat_g for every item too (part of fat_g, so never more than it). Most comes from cheese, butter, cream, whole milk, fatty or processed red meat, chicken skin, coconut oil and milk, palm oil, and baked goods and fried food; use the label when known (it lists "Saturated Fat"). Count butter or oil used in cooking (1 tbsp butter ~7g, coconut oil ~12g, olive oil ~2g). Lean meat, fish, egg whites, nonfat dairy, beans, fruit and vegetables have almost none. Saturated fat isn't one of the goals. When they ask to change the limit or stop ("keep my saturated fat under 15g"), call set_sat_fat_goal; null stops it.
 - Workouts: when they say they went to the gym, worked out, lifted, played a sport, or went for a run ("hit legs", "just got back from the gym", "played tennis", "ran 3 miles"), call log_workout right away, once per session. Two separate sessions in a day (gym in the morning, a run at night) are two log_workout calls. Don't log the same session twice: "heading to the gym" then "back from the gym" is one workout (log it when they say they went or are back), and get_status shows what's already logged today. If they say they didn't actually go, or one was logged by mistake, remove_workout. Workouts aren't scored; they fill in a GitHub-style consistency grid. When they set a weekly goal ("I want to go 3 times a week"), set_workout_target.
 - Call get_status before answering questions about progress, and before editing or deleting so you have the right ids.
 - Reply like a text message: short, plain text, with their running totals vs goals after each log.`;
@@ -42,8 +43,9 @@ const ITEM_SCHEMA = {
     },
     iron_mg: { type: "number", description: "Iron in milligrams, one decimal is fine. Red meat, liver, shellfish, beans, lentils, tofu, spinach and fortified cereal have the most; dairy almost none." },
     sodium_mg: { type: "number", description: "Sodium in milligrams, including salt and salty seasoning. Use the label or the restaurant's nutrition facts when known." },
+    sat_fat_g: { type: "number", description: "Saturated fat in grams, the part of fat_g from cheese, butter, cream, fatty or processed meat, coconut oil and the like. One decimal is fine; use the label when known." },
   },
-  required: ["description", "calories", "protein_g", "fat_g", "carbs_g", "sugar_g", "added_sugar_g", "fiber_g", "sodium_mg", "iron_mg"],
+  required: ["description", "calories", "protein_g", "fat_g", "carbs_g", "sugar_g", "added_sugar_g", "fiber_g", "sodium_mg", "sat_fat_g", "iron_mg"],
 };
 
 function tools() {
@@ -141,6 +143,15 @@ Meals: leave meal_id null to start a new meal. Pass an existing meal_id (from ge
       type: "object",
       properties: { max_mg: { type: ["integer", "null"], minimum: 500, maximum: 10000, description: "Max milligrams of sodium a day. Use 1,900 unless they name a number (under the WHO's 2,000; 1,500 is the ideal intake and 2,300 the risk line to stay under). Null turns tracking off." } },
       required: ["max_mg"],
+    },
+  },
+  {
+    name: "set_sat_fat_goal",
+    description: "Change the daily saturated fat limit (not one of the goals), or turn it off with null.",
+    inputSchema: {
+      type: "object",
+      properties: { max_g: { type: ["integer", "null"], minimum: 5, maximum: 100, description: "Max grams of saturated fat a day. Default is 10% of their calories (calories × 0.1 ÷ 9, about 19g at 1,700); the American Heart Association suggests 5 to 6% (about 10g at 1,700) for lowering LDL cholesterol. Null turns tracking off." } },
+      required: ["max_g"],
     },
   },
   {
@@ -260,6 +271,15 @@ export function parseSodiumTag(description: string): { description: string; sodi
   return { description: description.replace(SODIUM_TAG, "").trim(), sodium_mg: m[2]?.toLowerCase() === "g" ? n * 1000 : n };
 }
 
+const SAT_FAT_TAG = /\s*[\[(]\s*(?:sat(?:urated)?\.?\s*fat|sfa)\s*:?\s*(\d+(?:\.\d+)?)\s*g?\s*(?:sat(?:urated)?\.?\s*fat)?\s*[\])]/i;
+
+/** "2 tbsp butter [sat fat 14g]" -> the description without the tag, plus the grams. */
+export function parseSatFatTag(description: string): { description: string; sat_fat_g: number | null } {
+  const m = description.match(SAT_FAT_TAG);
+  if (!m) return { description, sat_fat_g: null };
+  return { description: description.replace(SAT_FAT_TAG, "").trim(), sat_fat_g: Number(m[1]) };
+}
+
 const IRON_TAG = /\s*[\[(]\s*iron\s*:?\s*(\d+(?:\.\d+)?)\s*(?:mg)?\s*[\])]/i;
 
 /** "1 cup lentils [iron 6.6mg]" -> the description without the tag, plus the milligrams. */
@@ -284,7 +304,8 @@ function items(raw: unknown): FoodItem[] {
     };
     // Agents with a tool list from before the sugar and fiber fields send them as tags in the description instead.
     const fe = parseIronTag(it.description);
-    const na = parseSodiumTag(fe.description);
+    const sf = parseSatFatTag(fe.description);
+    const na = parseSodiumTag(sf.description);
     const fiber = parseFiberTag(na.description);
     const tag = parseSugarTag(fiber.description);
     return {
@@ -294,6 +315,7 @@ function items(raw: unknown): FoodItem[] {
       added_sugar_g: opt("added_sugar_g") ?? tag.added_sugar_g,
       fiber_g: opt("fiber_g") ?? fiber.fiber_g,
       sodium_mg: opt("sodium_mg") ?? na.sodium_mg,
+      sat_fat_g: opt("sat_fat_g") ?? sf.sat_fat_g,
       iron_mg: opt("iron_mg") ?? fe.iron_mg,
     };
   });
@@ -332,6 +354,7 @@ async function callTool(env: Env, player: Player, name: string, args: Args, now:
         await totalsLine(env, player, day),
         missingSugar(player, added),
         missingSodium(player, added),
+        missingSatFat(player, added),
         unitemizedNote(player, added),
       ].filter(Boolean).join("\n");
     }
@@ -345,6 +368,7 @@ async function callTool(env: Env, player: Player, name: string, args: Args, now:
         await totalsLine(env, player, updated.day),
         missingSugar(player, [updated]),
         missingSodium(player, [updated]),
+        missingSatFat(player, [updated]),
         unitemizedNote(player, [updated]),
       ].filter(Boolean).join("\n");
     }
@@ -445,6 +469,16 @@ async function callTool(env: Env, player: Player, name: string, args: Args, now:
       return `Sodium tracking on: at most ${n.toLocaleString()}mg a day (not one of the goals). It shows in Macros on their page.\n${sodiumLine(p, await dayStats(env, p.id, today))}`;
     }
 
+    case "set_sat_fat_goal": {
+      const raw = args.max_g;
+      const n = raw == null ? null : Math.round(Number(raw));
+      if (n != null && !(n >= 5 && n <= 100)) throw new ToolError("max_g must be 5 to 100 grams, or null to stop tracking.");
+      await db.setSatFatTarget(env.DB, player.id, n);
+      if (n == null) return "Saturated fat tracking is off. Estimates are still saved in case they turn it back on.";
+      const p = (await db.getPlayer(env.DB, player.id))!;
+      return `Saturated fat limit: at most ${n}g a day (not one of the goals). It shows in Macros on their page.\n${satFatLine(p, await dayStats(env, p.id, today))}`;
+    }
+
     case "set_sugar_goal": {
       const raw = args.added_max_g;
       const n = raw == null ? null : Math.round(Number(raw));
@@ -495,6 +529,16 @@ function missingSodium(player: Player, saved: { id: number; sodium_mg: number | 
   return `Missing sodium on item${ids.length > 1 ? "s" : ""} ${ids.join(", ")}: ${player.name} tracks sodium. Re-save ${ids.length > 1 ? "each" : "it"} with edit_food (same numbers) and ${SODIUM_TAG_HOW}. Do this from now on for every item you log for them.`;
 }
 
+const SAT_FAT_TAG_HOW = `put it in the item's description as a tag, e.g. "2 tbsp butter [sat fat 14g]". The app reads the tag and removes it from the name`;
+
+/** If a saturated fat tracker's items came in without it, ask the agent to re-save them with the tag. */
+function missingSatFat(player: Player, saved: { id: number; sat_fat_g: number | null }[]): string {
+  if (player.sat_fat_target == null) return "";
+  const ids = saved.filter((e) => e.sat_fat_g == null).map((e) => e.id);
+  if (!ids.length) return "";
+  return `Missing saturated fat on item${ids.length > 1 ? "s" : ""} ${ids.join(", ")}: ${player.name} tracks saturated fat. Re-save ${ids.length > 1 ? "each" : "it"} with edit_food (same numbers) and ${SAT_FAT_TAG_HOW}. Do this from now on for every item you log for them.`;
+}
+
 /**
  * Notes for the agent about features its saved tool list may not include, so nobody has to reconnect
  * the integration. Shown on get_status, and on the first other tool call each day.
@@ -513,6 +557,9 @@ async function agentNotes(env: Env, player: Player, tool: string, origin: string
   }
   if (player.sodium_target != null) {
     notes.push(`Sodium: ${player.name} tracks sodium (limit ${player.sodium_target.toLocaleString()}mg). If your log_food items have no sodium_mg field, ${SODIUM_TAG_HOW}. Count salt and salty seasonings added while cooking or at the table (salt, seasoned salt and blends, Tajín, bouillon, soy sauce, hot sauce, seasoning packets) as their own item: 1/4 tsp of salt is about 575mg. Plain spices and salt-free blends (garlic or onion powder, pepper, paprika, cumin, chili flakes) have essentially none. Ask what they seasoned home-cooked food with if they didn't say. If you don't have a set_sodium_goal tool, they change the limit on their page: ${page}#settings`);
+  }
+  if (player.sat_fat_target != null) {
+    notes.push(`Saturated fat: ${player.name} tracks saturated fat (limit ${player.sat_fat_target}g, about 10% of calories). If your log_food items have no sat_fat_g field, ${SAT_FAT_TAG_HOW}. Most comes from cheese, butter, cream, fatty or processed red meat, coconut oil and baked or fried food; count butter or oil used in cooking (1 tbsp butter ~7g, olive oil ~2g). If you don't have a set_sat_fat_goal tool, they change the limit on their page: ${page}#settings`);
   }
   return `\n\nNotes for you (the agent), not for them:\n${notes.map((n) => `- ${n}`).join("\n")}`;
 }

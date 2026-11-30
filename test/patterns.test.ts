@@ -4,11 +4,11 @@ import type { Player } from "../src/db";
 
 const me: Player = {
   id: 1, name: "Dara", poke_api_key: null, goal_type: "cut", calorie_target: 1500, protein_target: 110,
-  fat_target: 45, carb_target: 170, workout_target: 3, sugar_target: 20, fiber_target: 25, sodium_target: 1900,
+  fat_target: 45, carb_target: 170, workout_target: 3, sugar_target: 20, fiber_target: 25, sodium_target: 1900, sat_fat_target: null,
   iron_target: 18, water_target: 70, goal_weight_lb: null, pending_bed_at: null,
 };
 const day = (n: number) => `2026-11-0${n}`;
-const food = (d: string, description: string, sodium_mg: number, iron_mg: number): LoggedFood => ({ day: d, description, sodium_mg, iron_mg, fiber_g: 0, added_sugar_g: 0 });
+const food = (d: string, description: string, sodium_mg: number, iron_mg: number, sat_fat_g = 0): LoggedFood => ({ day: d, description, sodium_mg, sat_fat_g, iron_mg, fiber_g: 0, added_sugar_g: 0 });
 
 describe("foodName", () => {
   it("groups the same food logged different ways", () => {
@@ -57,6 +57,18 @@ describe("patterns", () => {
     const s = patterns(me, salty, foods).swaps;
     expect(s).toContainEqual({ from: "salty seasoning", to: "salt-free seasoning blends", why: "less sodium" });
     expect(s).toContainEqual({ from: "cottage cheese", to: "low-sodium cottage cheese", why: "less sodium" });
+  });
+  it("names the biggest saturated fat sources with a swap, and aims grocery swaps at it", () => {
+    const rich = [1, 2, 3, 4, 5, 6, 7].flatMap((n) => [
+      food(day(n), "2 oz cheddar cheese", 350, 0.2, 10),
+      food(day(n), "1 tbsp salted butter", 90, 0, 7),
+      food(day(n), "4 oz chicken breast", 80, 0.6, 1),
+    ]);
+    const ok = days.map((d) => ({ ...d, iron: 20, fiber: 30, fat: 50, sodium: 1200, addedSugar: 5, satFat: 26 }));
+    const pat = patterns({ ...me, sat_fat_target: 17 }, ok, rich);
+    expect(pat.notes[0]).toBe("Saturated fat has averaged 26 g a day, over your 17 g limit. Most of it is from cheese and butter. Try part-skim mozzarella or a smaller amount of a strong cheese like parmesan instead of cheese and olive or avocado oil instead of butter.");
+    expect(pat.swaps).toContainEqual({ from: "butter", to: "olive or avocado oil", why: "less saturated fat" });
+    expect(pat.swaps).toContainEqual({ from: "cheese", to: "avocado", why: "less saturated fat" });
   });
   it("says nothing until there are a few days of food", () => {
     expect(patterns(me, days.slice(0, 2), foods)).toEqual({ notes: [], swaps: [] });

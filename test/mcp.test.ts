@@ -42,3 +42,13 @@ describe("parseIronTag", () => {
     expect(parseIronTag("2 eggs")).toEqual({ description: "2 eggs", iron_mg: null });
   });
 });
+
+describe("parseSatFatTag", () => {
+  it("reads grams and strips the tag", async () => {
+    const { parseSatFatTag } = await import("../src/mcp");
+    expect(parseSatFatTag("2 tbsp butter [sat fat 14g]")).toEqual({ description: "2 tbsp butter", sat_fat_g: 14 });
+    expect(parseSatFatTag("cheddar (saturated fat: 5.5 g)")).toEqual({ description: "cheddar", sat_fat_g: 5.5 });
+    expect(parseSatFatTag("burger [sat. fat 12g]")).toEqual({ description: "burger", sat_fat_g: 12 });
+    expect(parseSatFatTag("olive oil [fat 14g]")).toEqual({ description: "olive oil [fat 14g]", sat_fat_g: null });
+  });
+});

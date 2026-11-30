@@ -67,6 +67,7 @@ export function goalLine(p: Player): string {
     p.fiber_target != null && `fiber at least ${p.fiber_target}g`,
     p.sugar_target != null && `added sugar at most ${p.sugar_target}g`,
     p.sodium_target != null && `sodium at most ${p.sodium_target.toLocaleString()}mg`,
+    p.sat_fat_target != null && `saturated fat at most ${p.sat_fat_target}g`,
     p.iron_target != null && `iron at least ${p.iron_target}mg`,
     p.water_target != null && `water at least ${p.water_target} oz`,
   ].filter(Boolean);
@@ -117,6 +118,7 @@ export function statusLines(env: Env, p: Player, s: DayStats, day: string, opts:
   lines.push(`🥑 ${fat} · 🍞 ${carbs}${fiber}`);
   if (p.sugar_target != null) lines.push(sugarLine(p, s));
   if (p.sodium_target != null) lines.push(sodiumLine(p, s));
+  if (p.sat_fat_target != null) lines.push(satFatLine(p, s));
   lines.push(ironWaterLine(p, s));
   lines.push(
     s.sleepMinutes != null
@@ -437,6 +439,20 @@ export function sodiumLine(p: Player, s: DayStats): string {
   return `🧂 ${s.sodium.toLocaleString()}mg / ${max}mg sodium${over ? ` (over${risk})` : ""}`;
 }
 
+/** Saturated fat as a share of calories, e.g. 9 for 17g on a 1,700 cal day. Null before anything's logged. */
+export function satFatPercent(s: DayStats): number | null {
+  if (s.satFat == null || !s.calories) return null;
+  return Math.round(((s.satFat * 9) / s.calories) * 100);
+}
+
+/** Saturated fat against the daily limit, with its share of calories (guidelines say under 10%). */
+export function satFatLine(p: Player, s: DayStats): string {
+  if (s.satFat == null) return `🧈 no saturated fat estimates yet today (max ${p.sat_fat_target}g)`;
+  const over = p.sat_fat_target != null && s.satFat > p.sat_fat_target;
+  const pct = satFatPercent(s);
+  return `🧈 ${s.satFat}g / ${p.sat_fat_target}g saturated fat${pct != null ? ` (${pct}% of calories${over ? ", over" : ""})` : over ? " (over)" : ""}`;
+}
+
 export function sugarLine(p: Player, s: DayStats): string {
   if (s.sugar == null) return `🍬 no sugar estimates yet today (added sugar max ${p.sugar_target}g)`;
   const added = s.addedSugar ?? 0;
@@ -483,6 +499,9 @@ export async function eveningNudge(env: Env, player: Player, day: string): Promi
   }
   if (player.sodium_target != null && (s.sodium ?? 0) > player.sodium_target) {
     lines.push(`Sodium is over today (${s.sodium!.toLocaleString()}mg of ${player.sodium_target.toLocaleString()}mg). Drink extra water, and go easy on salty seasoning, sauces, deli meat, and chips tonight.`);
+  }
+  if (player.sat_fat_target != null && (s.satFat ?? 0) > player.sat_fat_target) {
+    lines.push(`Saturated fat is over today (${s.satFat}g of ${player.sat_fat_target}g). If you eat again, go for fish, chicken, beans, nuts, or olive oil rather than cheese, butter, red or processed meat, or coconut oil.`);
   }
   if (player.iron_target != null && s.iron != null && s.iron < player.iron_target) {
     lines.push(`Iron is at ${s.iron}mg of ${player.iron_target}mg. Red meat, lentils, spinach, or fortified cereal would help; have it with vitamin C (berries, citrus, peppers) and away from dairy and coffee so more gets absorbed.`);

@@ -2,7 +2,7 @@
 // small inline script from JSON embedded in the page.
 import * as db from "./db";
 import type { Env, Player } from "./db";
-import { GOAL_NAMES, SODIUM_RISK_MG, daySentence, recentPatterns, dayStats, goalStreaks, gymSentence, gymSummary, lastWeekAverages, mealTotals, todaySentence, trackingStart, weekGoals, weekNotes, type Averages, type GymSummary, type WeekGoals } from "./game";
+import { GOAL_NAMES, SODIUM_RISK_MG, daySentence, satFatPercent, recentPatterns, dayStats, goalStreaks, gymSentence, gymSummary, lastWeekAverages, mealTotals, todaySentence, trackingStart, weekGoals, weekNotes, type Averages, type GymSummary, type WeekGoals } from "./game";
 import { EMPTY_DAY, GOAL_KEYS, calorieGoalMet, dayStatus, proteinGoalMet, scoreDay, wakeGoalMet, wakeMinutes, wakeTarget, type DayStats, type GoalStatus } from "./scoring";
 import type { Workout } from "./gym";
 import type { Patterns } from "./patterns";
@@ -611,11 +611,11 @@ export function mealSlot(name: string | null, createdAt: string, tz: string): st
   return h >= 4 && h < 11 ? "Breakfast" : h >= 11 && h < 15 ? "Lunch" : h >= 17 && h < 22 ? "Dinner" : "Snack";
 }
 
-function mealBlock(m: db.MealWithItems, sugar: boolean, tz: string, sodium = false): string {
+function mealBlock(m: db.MealWithItems, sugar: boolean, tz: string, sodium = false, satFat = false): string {
   const t = mealTotals(m);
   const when = prettyTime(`${m.created_at.replace(" ", "T")}Z`, tz).toLowerCase().replace(" ", "");
   const item = (it: db.FoodEntry) =>
-    `<li>${esc(it.description)} <span class="muted">(${it.calories} cal, ${it.protein_g}g P, ${it.fat_g}g F, ${it.carbs_g}g C${it.fiber_g != null ? `, ${it.fiber_g}g fiber` : ""}${sugar && it.sugar_g != null ? `, ${it.sugar_g}g sugar${it.added_sugar_g ? ` (${it.added_sugar_g}g added)` : ""}` : ""}${it.iron_mg != null ? `, ${it.iron_mg}mg iron` : ""}${sodium && it.sodium_mg != null ? `, ${fmt(it.sodium_mg)}mg sodium` : ""})</span></li>`;
+    `<li>${esc(it.description)} <span class="muted">(${it.calories} cal, ${it.protein_g}g P, ${it.fat_g}g F${satFat && it.sat_fat_g != null ? ` (${it.sat_fat_g}g sat)` : ""}, ${it.carbs_g}g C${it.fiber_g != null ? `, ${it.fiber_g}g fiber` : ""}${sugar && it.sugar_g != null ? `, ${it.sugar_g}g sugar${it.added_sugar_g ? ` (${it.added_sugar_g}g added)` : ""}` : ""}${it.iron_mg != null ? `, ${it.iron_mg}mg iron` : ""}${sodium && it.sodium_mg != null ? `, ${fmt(it.sodium_mg)}mg sodium` : ""})</span></li>`;
   return `<div class="meal"><div class="meal-head"><div>${mealSlot(m.name, m.created_at, tz)} <span class="muted small">· ${when}</span></div><div class="tot">${fmt(t.calories)} cal · ${t.protein} g protein</div></div>
     <ul>${m.items.map(item).join("")}</ul></div>`;
 }
@@ -786,6 +786,7 @@ function macros(env: Env, p: Player, s: DayStats, opts: { final: boolean }): str
     row("Calories", fed ? s.calories : null, p.calorie_target, cut ? "max" : "min", "cal", { goal: true, floor: cut ? r.cutFloorCalories : undefined }),
     row("Protein", fed ? s.protein : null, p.protein_target, "min", "g", { goal: true }),
     row("Fat", fed ? s.fat : null, p.fat_target, "min", "g"),
+    row("Saturated fat", s.satFat ?? null, p.sat_fat_target, "max", "g", { dec: true, note: satFatPercent(s) != null ? ` · ${satFatPercent(s)}% of calories` : "" }),
     row("Carbs", fed ? s.carbs : null, p.carb_target, "about", "g"),
     row("Fiber", s.fiber ?? null, p.fiber_target, "min", "g"),
     ...(p.sugar_target != null
@@ -863,7 +864,7 @@ export async function homePage(env: Env, player: Player, meToken: string, now: D
   const notes = weekNotes(week, streaks, today);
   const sugar = player.sugar_target != null;
   const list = (ms: db.MealWithItems[], empty: string) =>
-    ms.length ? ms.map((m) => mealBlock(m, sugar, env.GAME_TZ, player.sodium_target != null)).join("") : `<p class="muted" style="margin:0">${empty}</p>`;
+    ms.length ? ms.map((m) => mealBlock(m, sugar, env.GAME_TZ, player.sodium_target != null, player.sat_fat_target != null)).join("") : `<p class="muted" style="margin:0">${empty}</p>`;
   return layout(
     "Health",
     `${nav("today")}
@@ -911,7 +912,7 @@ export async function dayPage(env: Env, player: Player, day: string, now: Date):
     ${rings(env, player, s, day, today)}
     ${macros(env, player, s, { final: true })}
     ${sleepTiles(env, s, day)}
-    <h2>Food</h2><div class="card">${meals.length ? meals.map((m) => mealBlock(m, sugar, env.GAME_TZ, player.sodium_target != null)).join("") : '<p class="muted" style="margin:0">No food logged.</p>'}</div>
+    <h2>Food</h2><div class="card">${meals.length ? meals.map((m) => mealBlock(m, sugar, env.GAME_TZ, player.sodium_target != null, player.sat_fat_target != null)).join("") : '<p class="muted" style="margin:0">No food logged.</p>'}</div>
     <h2>Workouts</h2><div class="card">${
       that.length ? `<ul class="wlist">${that.map((w) => `<li>${KIND_LABEL[w.kind]}${w.note ? ` (${esc(w.note)})` : ""}</li>`).join("")}</ul>` : '<p class="muted" style="margin:0">Rest day.</p>'
     }${weighIn ? `<p class="wline"><span class="k">Weight</span> <b>${weighIn.lb} lb</b></p>` : ""}</div>`,
@@ -1062,6 +1063,7 @@ function dayDetail(env: Env, p: Player, s: DayStats): string {
     ...(s.fiber != null ? [`${s.fiber}g fiber`] : []),
     ...(p.sugar_target != null && s.sugar != null ? [`${s.sugar}g sugar (${s.addedSugar ?? 0}g added)`] : []),
     ...(p.sodium_target != null && s.sodium != null ? [`${fmt(s.sodium)}mg sodium`] : []),
+    ...(p.sat_fat_target != null && s.satFat != null ? [`${s.satFat}g saturated fat`] : []),
     ...(s.iron != null ? [`${s.iron}mg iron`] : []),
     ...(s.water ? [`${s.water} oz water`] : []),
     s.sleepMinutes != null ? `${prettyDuration(s.sleepMinutes)} sleep` : "no sleep logged",
@@ -1289,9 +1291,19 @@ function trends(env: Env, x: Series, days: string[], today: string, weights: { d
           () => max,
           { h, goal: { dir: "max", label: `${fmt(max)} mg` } },
         )}${axis}</div></div><p class="tip-out" aria-live="polite"></p></div>`;
+  const sfMax = x.p.sat_fat_target;
+  const satFat =
+    sfMax == null
+      ? ""
+      : `<div class="card tcard tips"><h3>Saturated fat</h3><div class="tcols n1"><div class="tcol" style="--gc:${ACCENT}"><div class="tlabel"><span class="muted">stay under ${sfMax} g · not a goal</span></div>${barChart(
+          bars(x, (s) => s.satFat ?? null, (s) => (s.satFat ?? 0) <= sfMax, (s, v) => `${v} g saturated fat${satFatPercent(s) != null ? ` (${satFatPercent(s)}% of calories)` : ""}${v > sfMax ? " (over)" : ""}`),
+          ACCENT,
+          () => sfMax,
+          { h, goal: { dir: "max", label: `${sfMax} g` } },
+        )}${axis}</div></div><p class="tip-out" aria-live="polite"></p></div>`;
   const weight = `<div class="card tcard tips"><h3>Weight</h3><div class="tcols n1"><div class="tcol"><div class="tlabel"><span class="muted">${x.p.goal_weight_lb != null ? `goal ${x.p.goal_weight_lb} lb` : "no goal weight"}</span></div>
     ${lineChart(days.map((d) => ({ day: d, value: weights.find((w) => w.day === d)?.lb ?? null })), ACCENT, x.p.goal_weight_lb)}${axis}</div></div><p class="tip-out" aria-live="polite"></p></div>`;
-  return `<div class="tgrid">${cards}${sugar}${sodium}${weight}</div><p class="rules">Solid means the goal was hit, faded means missed. The dashed line is the goal, and the shaded side is where you want to be (≤ stay under, ≥ reach, a range means stay between the two lines). On wake-up, higher is earlier. Tap a bar or dot for the number.</p>`;
+  return `<div class="tgrid">${cards}${sugar}${sodium}${satFat}${weight}</div><p class="rules">Solid means the goal was hit, faded means missed. The dashed line is the goal, and the shaded side is where you want to be (≤ stay under, ≥ reach, a range means stay between the two lines). On wake-up, higher is earlier. Tap a bar or dot for the number.</p>`;
 }
 
 /** Tap or hover anything with data-tip to show it in the nearest .tip-out line. */
@@ -1355,10 +1367,15 @@ function settingsPanel(p: Player, meToken: string): string {
       ? `<form method="post" action="${action}" class="inline"><span class="muted">Sodium limit</span>${num("sodium_target", p.sodium_target, 500, 10000, "Sodium limit in milligrams")}<span class="muted">mg a day</span><button class="pill" type="submit">Save</button>
       <button class="pill" type="submit" name="sodium" value="off">Stop tracking</button></form>`
       : `<form method="post" action="${action}" class="inline"><span class="muted">Track sodium, limit</span>${num("sodium_target", 1900, 500, 10000, "Sodium limit in milligrams")}<span class="muted">mg</span><button class="pill" type="submit">Turn on</button></form>`;
+  const satFat =
+    p.sat_fat_target != null
+      ? `<form method="post" action="${action}" class="inline"><span class="muted">Saturated fat limit</span>${num("sat_fat_target", p.sat_fat_target, 5, 100, "Saturated fat limit in grams")}<span class="muted">g a day</span><button class="pill" type="submit">Save</button>
+      <button class="pill" type="submit" name="sat_fat" value="off">Stop tracking</button></form>`
+      : `<form method="post" action="${action}" class="inline"><span class="muted">Track saturated fat, limit</span>${num("sat_fat_target", p.calorie_target ? Math.round((p.calorie_target * 0.1) / 9) : 20, 5, 100, "Saturated fat limit in grams")}<span class="muted">g</span><button class="pill" type="submit">Turn on</button></form>`;
   const iron = `<form method="post" action="${action}" class="inline"><span class="muted">Iron goal</span>${num("iron_target", p.iron_target ?? 18, 5, 60, "Iron goal in milligrams")}<span class="muted">mg a day</span><button class="pill" type="submit">Save</button></form>`;
   const water = `<form method="post" action="${action}" class="inline"><span class="muted">Water goal</span>${num("water_target", p.water_target ?? 70, 16, 200, "Water goal in fluid ounces")}<span class="muted">oz a day</span><button class="pill" type="submit">Save</button></form>`;
-  return `<h2 id="settings">Settings</h2><div class="card">${fiber}${iron}${water}${sugar}${sodium}
-    <p class="rules">Fiber: about 14 g per 1,000 calories, or 25 g a day for women and 38 g for men under 50. Added sugar: the American Heart Association's limit is 25 g for women, 36 g for men. Sodium: the WHO's limit is 2,000 mg; 1,500 mg is ideal, and above 2,300 mg is the risk line to cut back from. Iron: 18 mg a day for women 19 to 50, 8 mg for men; absorbed best with vitamin C and away from dairy and coffee. Water: about 70 oz of drinks a day for women, 100 for men (the rest of the National Academies' total comes from food). Text Poke to log water.</p></div>`;
+  return `<h2 id="settings">Settings</h2><div class="card">${fiber}${iron}${water}${sugar}${sodium}${satFat}
+    <p class="rules">Fiber: about 14 g per 1,000 calories, or 25 g a day for women and 38 g for men under 50. Added sugar: the American Heart Association's limit is 25 g for women, 36 g for men. Sodium: the WHO's limit is 2,000 mg; 1,500 mg is ideal, and above 2,300 mg is the risk line to cut back from. Saturated fat: under 10% of calories (your calories × 0.1 ÷ 9 grams); the American Heart Association suggests 5 to 6% if you're lowering LDL cholesterol. Iron: 18 mg a day for women 19 to 50, 8 mg for men; absorbed best with vitamin C and away from dairy and coffee. Water: about 70 oz of drinks a day for women, 100 for men (the rest of the National Academies' total comes from food). Text Poke to log water.</p></div>`;
 }
 
 // ---------- password (once per phone) ----------

@@ -61,6 +61,7 @@ export interface Player {
   sugar_target: number | null;
   fiber_target: number | null;
   sodium_target: number | null;
+  sat_fat_target: number | null;
   iron_target: number | null;
   water_target: number | null;
   goal_weight_lb: number | null;
@@ -68,7 +69,7 @@ export interface Player {
 }
 
 const PLAYER_COLS =
-  "id, name, poke_api_key, goal_type, calorie_target, protein_target, fat_target, carb_target, workout_target, sugar_target, fiber_target, sodium_target, iron_target, water_target, goal_weight_lb, pending_bed_at";
+  "id, name, poke_api_key, goal_type, calorie_target, protein_target, fat_target, carb_target, workout_target, sugar_target, fiber_target, sodium_target, sat_fat_target, iron_target, water_target, goal_weight_lb, pending_bed_at";
 
 export interface FoodEntry {
   id: number;
@@ -83,11 +84,12 @@ export interface FoodEntry {
   added_sugar_g: number | null;
   fiber_g: number | null;
   sodium_mg: number | null;
+  sat_fat_g: number | null;
   iron_mg: number | null;
   unitemized: number;
 }
 
-const FOOD_COLS = "id, meal_id, day, description, calories, protein_g, fat_g, carbs_g, sugar_g, added_sugar_g, fiber_g, sodium_mg, iron_mg, unitemized";
+const FOOD_COLS = "id, meal_id, day, description, calories, protein_g, fat_g, carbs_g, sugar_g, added_sugar_g, fiber_g, sodium_mg, sat_fat_g, iron_mg, unitemized";
 
 export interface FoodItem {
   description: string;
@@ -99,6 +101,7 @@ export interface FoodItem {
   added_sugar_g: number | null;
   fiber_g: number | null;
   sodium_mg: number | null;
+  sat_fat_g: number | null;
   iron_mg: number | null;
 }
 
@@ -211,6 +214,11 @@ function sodiumCol(it: FoodItem): number | null {
   return it.sodium_mg == null ? null : Math.round(it.sodium_mg);
 }
 
+/** Saturated fat is part of fat, so it can't be more; one decimal, since labels use half grams. */
+function satFatCol(it: FoodItem): number | null {
+  return it.sat_fat_g == null ? null : Math.min(Math.round(it.fat_g), Math.round(it.sat_fat_g * 10) / 10);
+}
+
 /** Iron is small numbers (a cup of spinach is ~6mg, an egg ~0.9mg), so keep one decimal. */
 function ironCol(it: FoodItem): number | null {
   return it.iron_mg == null ? null : Math.round(it.iron_mg * 10) / 10;
@@ -218,12 +226,12 @@ function ironCol(it: FoodItem): number | null {
 
 export async function addFood(db: D1Database, playerId: number, mealId: number, day: string, items: FoodItem[]) {
   const stmt = db.prepare(
-    `INSERT INTO food_entries (meal_id, player_id, day, description, calories, protein_g, fat_g, carbs_g, sugar_g, added_sugar_g, fiber_g, sodium_mg, iron_mg, unitemized)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${FOOD_COLS}`,
+    `INSERT INTO food_entries (meal_id, player_id, day, description, calories, protein_g, fat_g, carbs_g, sugar_g, added_sugar_g, fiber_g, sodium_mg, sat_fat_g, iron_mg, unitemized)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${FOOD_COLS}`,
   );
   const results = await db.batch<FoodEntry>(
     items.map((it) =>
-      stmt.bind(mealId, playerId, day, it.description, ...[it.calories, it.protein_g, it.fat_g, it.carbs_g].map(Math.round), ...sugarCols(it), fiberCol(it), sodiumCol(it), ironCol(it), looksUnitemized(it) ? 1 : 0),
+      stmt.bind(mealId, playerId, day, it.description, ...[it.calories, it.protein_g, it.fat_g, it.carbs_g].map(Math.round), ...sugarCols(it), fiberCol(it), sodiumCol(it), satFatCol(it), ironCol(it), looksUnitemized(it) ? 1 : 0),
     ),
   );
   return results.map((r) => r.results[0]);
@@ -232,10 +240,10 @@ export async function addFood(db: D1Database, playerId: number, mealId: number, 
 export async function updateFood(db: D1Database, playerId: number, entryId: number, item: FoodItem) {
   return db
     .prepare(
-      `UPDATE food_entries SET description = ?, calories = ?, protein_g = ?, fat_g = ?, carbs_g = ?, sugar_g = ?, added_sugar_g = ?, fiber_g = ?, sodium_mg = ?, iron_mg = ?, unitemized = ?
+      `UPDATE food_entries SET description = ?, calories = ?, protein_g = ?, fat_g = ?, carbs_g = ?, sugar_g = ?, added_sugar_g = ?, fiber_g = ?, sodium_mg = ?, sat_fat_g = ?, iron_mg = ?, unitemized = ?
        WHERE id = ? AND player_id = ? RETURNING ${FOOD_COLS}`,
     )
-    .bind(item.description, ...[item.calories, item.protein_g, item.fat_g, item.carbs_g].map(Math.round), ...sugarCols(item), fiberCol(item), sodiumCol(item), ironCol(item), looksUnitemized(item) ? 1 : 0, entryId, playerId)
+    .bind(item.description, ...[item.calories, item.protein_g, item.fat_g, item.carbs_g].map(Math.round), ...sugarCols(item), fiberCol(item), sodiumCol(item), satFatCol(item), ironCol(item), looksUnitemized(item) ? 1 : 0, entryId, playerId)
     .first<FoodEntry>();
 }
 
@@ -265,9 +273,9 @@ export async function mealsForDay(db: D1Database, playerId: number, day: string)
 /** Every item logged over an inclusive range of days, for spotting patterns. */
 export async function foodsForRange(db: D1Database, playerId: number, from: string, to: string) {
   const { results } = await db
-    .prepare("SELECT day, description, sodium_mg, iron_mg, fiber_g, added_sugar_g FROM food_entries WHERE player_id = ? AND day BETWEEN ? AND ? ORDER BY day, id")
+    .prepare("SELECT day, description, sodium_mg, sat_fat_g, iron_mg, fiber_g, added_sugar_g FROM food_entries WHERE player_id = ? AND day BETWEEN ? AND ? ORDER BY day, id")
     .bind(playerId, from, to)
-    .all<{ day: string; description: string; sodium_mg: number | null; iron_mg: number | null; fiber_g: number | null; added_sugar_g: number | null }>();
+    .all<{ day: string; description: string; sodium_mg: number | null; sat_fat_g: number | null; iron_mg: number | null; fiber_g: number | null; added_sugar_g: number | null }>();
   return results;
 }
 
@@ -282,7 +290,7 @@ export async function statsForRange(
     db
       .prepare(
         `SELECT day, SUM(calories) AS calories, SUM(protein_g) AS protein, SUM(fat_g) AS fat, SUM(carbs_g) AS carbs,
-                SUM(sugar_g) AS sugar, SUM(added_sugar_g) AS added_sugar, SUM(fiber_g) AS fiber, SUM(sodium_mg) AS sodium, ROUND(SUM(iron_mg), 1) AS iron, SUM(unitemized) AS unitemized, COUNT(*) AS n
+                SUM(sugar_g) AS sugar, SUM(added_sugar_g) AS added_sugar, SUM(fiber_g) AS fiber, SUM(sodium_mg) AS sodium, ROUND(SUM(sat_fat_g), 1) AS sat_fat, ROUND(SUM(iron_mg), 1) AS iron, SUM(unitemized) AS unitemized, COUNT(*) AS n
          FROM food_entries WHERE player_id = ? AND day BETWEEN ? AND ? GROUP BY day`,
       )
       .bind(playerId, from, to),
@@ -295,7 +303,7 @@ export async function statsForRange(
     return out.get(day)!;
   };
   for (const r of food.results) {
-    Object.assign(get(r.day), { calories: r.calories, protein: r.protein, fat: r.fat, carbs: r.carbs, sugar: r.sugar, addedSugar: r.added_sugar, fiber: r.fiber, sodium: r.sodium, iron: r.iron, unitemized: r.unitemized, foodCount: r.n });
+    Object.assign(get(r.day), { calories: r.calories, protein: r.protein, fat: r.fat, carbs: r.carbs, sugar: r.sugar, addedSugar: r.added_sugar, fiber: r.fiber, sodium: r.sodium, satFat: r.sat_fat, iron: r.iron, unitemized: r.unitemized, foodCount: r.n });
   }
   for (const r of sleep.results) Object.assign(get(r.day), { sleepMinutes: r.minutes, wakeAt: r.wake_at, bedAt: r.bed_at });
   for (const r of water.results) get(r.day).water = r.oz;
@@ -396,6 +404,10 @@ export async function undoWater(db: D1Database, playerId: number, day: string): 
 
 export async function setSodiumTarget(db: D1Database, id: number, maxMg: number | null) {
   await db.prepare("UPDATE players SET sodium_target = ? WHERE id = ?").bind(maxMg, id).run();
+}
+
+export async function setSatFatTarget(db: D1Database, id: number, maxGrams: number | null) {
+  await db.prepare("UPDATE players SET sat_fat_target = ? WHERE id = ?").bind(maxGrams, id).run();
 }
 
 export async function setSugarTarget(db: D1Database, id: number, maxAddedGrams: number | null) {
